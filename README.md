@@ -2,7 +2,7 @@
 
 A minimal end-to-end demonstration application for the Consolidated Witchcraft BindingEngine ecosystem.
 
-This repository demonstrates the complete semantic processing pipeline from authored markdown bindings through semantic projection and serialization.
+This repository demonstrates the complete semantic processing pipeline from authored markdown bindings through semantic projection, optional conflict detection, and serialization.
 
 ## Purpose
 
@@ -44,6 +44,8 @@ Assertions
 ↓
 Projection
 ↓
+Conflict Detection (when rules are supplied)
+↓
 Serialization
 ```
 
@@ -54,6 +56,7 @@ The resulting output demonstrates:
 - deterministic projection
 - semantic identity generation
 - transport-safe serialization
+- explicit semantic disagreement without choosing a winner
 
 ---
 
@@ -155,11 +158,79 @@ Jane Austen was born on 16 December 1775 in @place[steventon-hampshire](Stevento
 php bin/console binding:project examples/document.md examples/vocabulary.json
 ```
 
+The command displays the source Markdown and waits for you to press Enter before
+processing it. Use `--no-interaction` (or `-n`) to skip the pause in scripts.
+
+## Demonstrate Conflict Detection
+
+Pass a third argument to load conflict rules from JSON:
+
+```bash
+php bin/console binding:project examples/conflicting-document.md examples/vocabulary.json examples/conflict-rules.json
+```
+
+The deliberately contradictory fixture asserts two `born_in` relationships for
+`jane-austen`: one with `steventon-hampshire` and one with `bath`. It is an
+illustration of competing claims, not a historical account.
+
+The supplied rule configures one birthplace per subject:
+
+```json
+{
+  "rules": [
+    {
+      "type": "relationship_cardinality",
+      "relationshipType": "born_in",
+      "direction": "unique_object_per_subject",
+      "severity": "manual_resolution_required"
+    }
+  ]
+}
+```
+
+The command loads the rules with `JsonConflictRuleLoader`, runs
+`ConflictDetector` against the projections, and reports one conflict. The final
+JSON object contains `projections` and `conflicts`. Its conflict entry is:
+
+```json
+{
+  "conflictType": "relationship_conflict",
+  "severity": "manual_resolution_required",
+  "subjectKey": "relationship:born_in:subject:jane-austen",
+  "field": "object",
+  "candidates": [
+    {
+      "value": "steventon-hampshire",
+      "projectionKey": "relationship:born_in:jane-austen:steventon-hampshire"
+    },
+    {
+      "value": "bath",
+      "projectionKey": "relationship:born_in:jane-austen:bath"
+    }
+  ]
+}
+```
+
+Each candidate's `projectionKey` refers to a projection in the same output.
+That projection retains its `originatingAssertion`, including the raw binding,
+source span, document and revision identifiers, and vocabulary identifier and
+version. Both competing projections remain present; detection does not resolve
+the disagreement. Detecting a conflict still returns a successful exit status.
+
+For a run with rules but no conflicting birthplace claims:
+
+```bash
+php bin/console binding:project examples/document.md examples/vocabulary.json examples/conflict-rules.json
+```
+
+This produces `"conflicts": []`. Omitting the rules argument skips detection
+and omits the `conflicts` key.
+
 ---
 
 # Example Output
 
-Example conceptual output:
+The final JSON object contains a `projections` array. Its conceptual contents are:
 
 ```json
 [
@@ -276,6 +347,7 @@ Its purpose is to demonstrate:
 | consolidated-witchcraft/binding-engine-vocabulary-loader | Loads vocabularies from JSON definitions       |
 | consolidated-witchcraft/binding-engine-assertions        | Extracts provenance-aware semantic assertions  |
 | consolidated-witchcraft/binding-engine-projection        | Projects assertions into semantic structures   |
+| consolidated-witchcraft/binding-engine-conflicts         | Detects conflicts while preserving claims      |
 
 ---
 
@@ -289,6 +361,9 @@ Commits should not be made without running:
 composer test
 composer stan
 ```
+
+The integration tests exercise conflict detection, candidate provenance, optional
+rules, conflict-free input, deterministic output, and invalid rule inputs.
 
 The repository enforces:
 

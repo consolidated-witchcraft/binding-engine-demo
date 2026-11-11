@@ -116,6 +116,13 @@ final class ProjectCommand extends Command
 
         $io->success('Input files loaded successfully.');
 
+        $io->section('Source markdown');
+        $output->writeln(messages: $documentSource, options: OutputInterface::OUTPUT_RAW);
+
+        if ($input->isInteractive()) {
+            $io->ask(question: 'Press Enter to continue');
+        }
+
         $parser = new Parser();
         $vocabularyLoader = new JsonVocabularyLoader();
         $assertionExtractor = new AstAssertionExtractor();
@@ -244,6 +251,8 @@ final class ProjectCommand extends Command
                 'Detected %d conflict(s).',
                 $conflictSet->count(),
             ));
+
+            $io->note('Conflict detection preserves all claims; it does not select a winner.');
 
             $serializedConflicts = [];
 
