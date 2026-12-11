@@ -9,6 +9,8 @@ use ConsolidatedWitchcraft\BindingEngine\Assertions\SourceContext;
 use ConsolidatedWitchcraft\BindingEngine\Conflicts\ConflictDetector;
 use ConsolidatedWitchcraft\BindingEngine\Conflicts\RuleLoading\JsonConflictRuleLoader;
 use ConsolidatedWitchcraft\BindingEngine\Conflicts\Rules\RelationshipCardinalityConflictRuleDefinition;
+use ConsolidatedWitchcraft\BindingEngine\Dataset\DatasetArraySerializer;
+use ConsolidatedWitchcraft\BindingEngine\Dataset\DatasetBuilder;
 use ConsolidatedWitchcraft\BindingEngine\Parser\Parser;
 use ConsolidatedWitchcraft\BindingEngine\Projection\Extraction\CompositeProjectionExtractor;
 use ConsolidatedWitchcraft\BindingEngine\Projection\Extraction\EntityProjectionExtractor;
@@ -20,6 +22,9 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
+use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -46,12 +51,22 @@ final class ProjectCommand extends Command
                 'conflictRules',
                 InputArgument::OPTIONAL,
                 'Optional path to a conflict rules JSON file.',
+            )
+            ->addOption(
+                'legacy',
+                null,
+                InputOption::VALUE_NONE,
+                'Display the interactive walkthrough and its original projection JSON.',
             );
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $io = new SymfonyStyle($input, $output);
+        $legacy = $input->getOption('legacy') === true;
+        $progressOutput = $legacy
+            ? $output
+            : ($output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : new NullOutput());
+        $io = new SymfonyStyle($input, $progressOutput);
 
         $documentPath = $input->getArgument('document');
         $vocabularyPath = $input->getArgument('vocabulary');
@@ -116,11 +131,13 @@ final class ProjectCommand extends Command
 
         $io->success('Input files loaded successfully.');
 
-        $io->section('Source markdown');
-        $output->writeln(messages: $documentSource, options: OutputInterface::OUTPUT_RAW);
+        if ($legacy) {
+            $io->section('Source markdown');
+            $output->writeln(messages: $documentSource, options: OutputInterface::OUTPUT_RAW);
 
-        if ($input->isInteractive()) {
-            $io->ask(question: 'Press Enter to continue');
+            if ($input->isInteractive()) {
+                $io->ask(question: 'Press Enter to continue');
+            }
         }
 
         $parser = new Parser();
@@ -131,8 +148,6 @@ final class ProjectCommand extends Command
             new EntityProjectionExtractor(),
             new RelationshipProjectionExtractor(),
         ]);
-
-        $projectionSerializer = new ProjectionSetArraySerializer();
 
         $io->section('Loading vocabulary');
 
@@ -225,7 +240,7 @@ final class ProjectCommand extends Command
             $projectionSet->count(),
         ));
 
-        $serializedConflicts = null;
+        $conflictSet = null;
 
         if ($conflictRulesSource !== null) {
             $io->section('Loading conflict rules');
@@ -253,7 +268,17 @@ final class ProjectCommand extends Command
             ));
 
             $io->note('Conflict detection preserves all claims; it does not select a winner.');
+        }
 
+        if (!$legacy) {
+            $dataset = (new DatasetBuilder())->build($projectionSet, $conflictSet);
+            $output->writeln((new DatasetArraySerializer())->toJson($dataset), OutputInterface::OUTPUT_RAW);
+
+            return Command::SUCCESS;
+        }
+
+        $serializedConflicts = null;
+        if ($conflictSet !== null) {
             $serializedConflicts = [];
 
             foreach ($conflictSet->getConflicts() as $conflict) {
@@ -278,7 +303,7 @@ final class ProjectCommand extends Command
 
         $io->section('Serializing projections');
 
-        $serializedProjections = $projectionSerializer->serialize($projectionSet);
+        $serializedProjections = (new ProjectionSetArraySerializer())->serialize($projectionSet);
 
         $io->success('Projection serialization completed.');
 

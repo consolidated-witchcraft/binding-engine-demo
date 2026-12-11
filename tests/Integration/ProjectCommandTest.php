@@ -31,6 +31,7 @@ it('detects competing claims and preserves their provenance without resolving th
     $tester = (new CommandTester(command: new ProjectCommand()))->setInputs(inputs: ['']);
 
     $status = $tester->execute(input: [
+        '--legacy' => true,
         'document' => demoExample('conflicting-document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
         'conflictRules' => demoExample('conflict-rules.json'),
@@ -73,6 +74,7 @@ it('keeps conflict detection optional', function (): void {
     $tester = (new CommandTester(command: new ProjectCommand()))->setInputs(inputs: ['']);
 
     $status = $tester->execute(input: [
+        '--legacy' => true,
         'document' => demoExample('conflicting-document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
     ]);
@@ -85,6 +87,7 @@ it('reports no conflicts for the original example under the birthplace rule', fu
     $tester = (new CommandTester(command: new ProjectCommand()))->setInputs(inputs: ['']);
 
     $status = $tester->execute(input: [
+        '--legacy' => true,
         'document' => demoExample('document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
         'conflictRules' => demoExample('conflict-rules.json'),
@@ -96,6 +99,7 @@ it('reports no conflicts for the original example under the birthplace rule', fu
 
 it('serializes identical inputs deterministically', function (): void {
     $arguments = [
+        '--legacy' => true,
         'document' => demoExample('conflicting-document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
         'conflictRules' => demoExample('conflict-rules.json'),
@@ -113,6 +117,7 @@ it('rejects a missing conflict rules file', function (): void {
     $tester = (new CommandTester(command: new ProjectCommand()))->setInputs(inputs: ['']);
 
     $status = $tester->execute(input: [
+        '--legacy' => true,
         'document' => demoExample('conflicting-document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
         'conflictRules' => demoExample('missing-rules.json'),
@@ -126,6 +131,7 @@ it('rejects malformed conflict rule JSON', function (): void {
     $tester = (new CommandTester(command: new ProjectCommand()))->setInputs(inputs: ['']);
 
     expect(fn () => $tester->execute(input: [
+        '--legacy' => true,
         'document' => demoExample('conflicting-document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
         'conflictRules' => demoExample('conflicting-document.md'),
@@ -137,6 +143,7 @@ it('displays the source and prompts for Enter before processing it', function ()
     $source = file_get_contents(demoExample('conflicting-document.md'));
 
     $status = $tester->execute(input: [
+        '--legacy' => true,
         'document' => demoExample('conflicting-document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
         'conflictRules' => demoExample('conflict-rules.json'),
@@ -158,6 +165,7 @@ it('displays the source without waiting in non-interactive mode', function (): v
     $tester = new CommandTester(command: new ProjectCommand());
 
     $status = $tester->execute(input: [
+        '--legacy' => true,
         'document' => demoExample('conflicting-document.md'),
         'vocabulary' => demoExample('vocabulary.json'),
     ], options: ['interactive' => false]);
@@ -167,4 +175,72 @@ it('displays the source without waiting in non-interactive mode', function (): v
         ->toContain(file_get_contents(demoExample('conflicting-document.md')))
         ->not->toContain('Press Enter to continue');
     expect(serializedDemoOutput($tester)['projections'])->toHaveCount(3);
+});
+
+it('writes a portable dataset with resolvable claim evidence to stdout', function (): void {
+    $tester = new CommandTester(command: new ProjectCommand());
+    $arguments = [
+        'document' => demoExample('conflicting-document.md'),
+        'vocabulary' => demoExample('vocabulary.json'),
+        'conflictRules' => demoExample('conflict-rules.json'),
+    ];
+
+    expect($tester->execute($arguments, ['capture_stderr_separately' => true]))->toBe(Command::SUCCESS);
+    expect($tester->getErrorOutput())->toContain('Detected 1 conflict(s).');
+    $json = $tester->getDisplay();
+    $dataset = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+    expect($dataset['schemaVersion'])->toBe('1.0');
+    expect($dataset['claims'])->toHaveCount(3);
+    expect($dataset['conflicts'])->toHaveCount(1);
+    expect($dataset['resolutions'])->toBe([]);
+    $conflict = $dataset['conflicts'][0];
+    expect($conflict['type'])->toBe('relationship_conflict');
+    expect($conflict['field'])->toBe('object');
+    expect(array_column($conflict['candidates'], 'value'))->toEqualCanonicalizing(['steventon-hampshire', 'bath']);
+    $claims = array_column($dataset['claims'], null, 'id');
+    $groups = array_column($dataset['claimGroups'], 'claimIds', 'key');
+    expect($groups[$conflict['groupKey']])->toEqualCanonicalizing(array_column($conflict['candidates'], 'claimId'));
+
+    $source = file_get_contents(demoExample('conflicting-document.md'));
+    foreach ($conflict['candidates'] as $candidate) {
+        $claim = $claims[$candidate['claimId']];
+        expect($claim['value'])->toBe($candidate['value']);
+        expect($claim['projection']['object'])->toBe($candidate['value']);
+        $assertion = $claim['projection']['originatingAssertion'];
+        expect($assertion['sourceContext'])->toEqual([
+            'sourceId' => 'demo',
+            'documentId' => 'conflicting-document.md',
+            'revisionId' => 'demo-revision',
+            'vocabularyIdentifier' => 'test-vocabulary',
+            'vocabularyVersion' => '0.2.0',
+        ]);
+        $span = $assertion['sourceSpan'];
+        expect(substr($source, $span['start'], $span['end'] - $span['start']))->toBe($assertion['raw']);
+    }
+
+    expect($tester->execute($arguments))->toBe(Command::SUCCESS);
+    expect($tester->getDisplay())->toBe($json);
+    unset($arguments['conflictRules']);
+    expect($tester->execute($arguments))->toBe(Command::SUCCESS);
+    $withoutRules = json_decode($tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+    expect($withoutRules['claims'])->toBe($dataset['claims']);
+    expect($withoutRules['conflicts'])->toBe([]);
+});
+
+it('reports vocabulary failures on stderr without writing a partial dataset', function (): void {
+    $tester = new CommandTester(command: new ProjectCommand());
+    $document = tempnam(sys_get_temp_dir(), 'binding-engine-demo-');
+    expect($document)->not->toBeFalse();
+
+    try {
+        file_put_contents($document, '@unknown[example]');
+        expect($tester->execute([
+            'document' => $document,
+            'vocabulary' => demoExample('vocabulary.json'),
+        ], ['capture_stderr_separately' => true]))->toBe(Command::FAILURE);
+        expect($tester->getDisplay())->toBe('');
+        expect($tester->getErrorOutput())->toContain('Document failed vocabulary validation.');
+    } finally {
+        unlink($document);
+    }
 });

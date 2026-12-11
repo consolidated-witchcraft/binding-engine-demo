@@ -46,7 +46,7 @@ Projection
 ↓
 Conflict Detection (when rules are supplied)
 ↓
-Serialization
+Portable Dataset JSON (schema 1.0)
 ```
 
 The resulting output demonstrates:
@@ -158,121 +158,26 @@ Jane Austen was born on 16 December 1775 in @place[steventon-hampshire](Stevento
 php bin/console binding:project examples/document.md examples/vocabulary.json
 ```
 
-The command displays the source Markdown and waits for you to press Enter before
-processing it. Use `--no-interaction` (or `-n`) to skip the pause in scripts.
+The default command writes a single Dataset schema `1.0` JSON document to
+standard output and sends progress and diagnostics to standard error.
 
 ## Demonstrate Conflict Detection
 
-Pass a third argument to load conflict rules from JSON:
-
 ```bash
-php bin/console binding:project examples/conflicting-document.md examples/vocabulary.json examples/conflict-rules.json
+php bin/console binding:project examples/conflicting-document.md examples/vocabulary.json examples/conflict-rules.json > dataset.json
 ```
 
-The deliberately contradictory fixture asserts two `born_in` relationships for
-`jane-austen`: one with `steventon-hampshire` and one with `bath`. It is an
-illustration of competing claims, not a historical account.
+The fixture asserts two `born_in` relationships for `jane-austen`, with
+`steventon-hampshire` and `bath` as the objects. The rule checks for one distinct
+object per subject. The dataset contains both claims and one conflict. Each
+candidate's `claimId` points into `claims`. The corresponding
+`projection.originatingAssertion` contains the raw binding, half-open byte span
+and source, document, revision and vocabulary identifiers. `resolutions` is empty
+because this command records claims and detection results.
 
-The supplied rule configures one birthplace per subject:
-
-```json
-{
-  "rules": [
-    {
-      "type": "relationship_cardinality",
-      "relationshipType": "born_in",
-      "direction": "unique_object_per_subject",
-      "severity": "manual_resolution_required"
-    }
-  ]
-}
-```
-
-The command loads the rules with `JsonConflictRuleLoader`, runs
-`ConflictDetector` against the projections, and reports one conflict. The final
-JSON object contains `projections` and `conflicts`. Its conflict entry is:
-
-```json
-{
-  "conflictType": "relationship_conflict",
-  "severity": "manual_resolution_required",
-  "subjectKey": "relationship:born_in:subject:jane-austen",
-  "field": "object",
-  "candidates": [
-    {
-      "value": "steventon-hampshire",
-      "projectionKey": "relationship:born_in:jane-austen:steventon-hampshire"
-    },
-    {
-      "value": "bath",
-      "projectionKey": "relationship:born_in:jane-austen:bath"
-    }
-  ]
-}
-```
-
-Each candidate's `projectionKey` refers to a projection in the same output.
-That projection retains its `originatingAssertion`, including the raw binding,
-source span, document and revision identifiers, and vocabulary identifier and
-version. Both competing projections remain present; detection does not resolve
-the disagreement. Detecting a conflict still returns a successful exit status.
-
-For a run with rules but no conflicting birthplace claims:
-
-```bash
-php bin/console binding:project examples/document.md examples/vocabulary.json examples/conflict-rules.json
-```
-
-This produces `"conflicts": []`. Omitting the rules argument skips detection
-and omits the `conflicts` key.
-
----
-
-# Example Output
-
-The final JSON object contains a `projections` array. Its conceptual contents are:
-
-```json
-[
-  {
-    "projectionType": "entity",
-    "projectionKey": "entity:person:jane-austen",
-    "entityType": "person",
-    "identifier": "jane-austen",
-    "label": "Jane Austen"
-  },
-  {
-    "projectionType": "entity",
-    "projectionKey": "entity:place:steventon-hampshire",
-    "entityType": "place",
-    "identifier": "steventon-hampshire",
-    "label": "Steventon, Hampshire"
-  },
-  {
-    "projectionType": "relationship",
-    "projectionKey": "relationship:parent_of:george-austen:jane-austen",
-    "relationshipType": "parent_of",
-    "subject": "george-austen",
-    "object": "jane-austen",
-    "label": "father, George Austen"
-  },
-  {
-    "projectionType": "relationship",
-    "projectionKey": "relationship:parent_of:cassandra-austen:jane-austen",
-    "relationshipType": "parent_of",
-    "subject": "cassandra-austen",
-    "object": "jane-austen",
-    "label": "Cassandra"
-  }
-]
-```
-
-Actual serialized output also includes:
-
-- originating assertion data
-- provenance information
-- source spans
-- vocabulary context
+Omit the third argument to skip detection. The schema still includes
+`"conflicts": []`. Use `--legacy` for the original walkthrough and projection
+JSON. In that mode, add `--no-interaction` to skip the Enter prompt.
 
 ---
 
@@ -348,6 +253,7 @@ Its purpose is to demonstrate:
 | consolidated-witchcraft/binding-engine-assertions        | Extracts provenance-aware semantic assertions  |
 | consolidated-witchcraft/binding-engine-projection        | Projects assertions into semantic structures   |
 | consolidated-witchcraft/binding-engine-conflicts         | Detects conflicts while preserving claims      |
+| consolidated-witchcraft/binding-engine-dataset           | Builds and serializes portable datasets        |
 
 ---
 
@@ -360,6 +266,7 @@ Commits should not be made without running:
 ```bash
 composer test
 composer stan
+composer php-cs:check
 ```
 
 The integration tests exercise conflict detection, candidate provenance, optional
